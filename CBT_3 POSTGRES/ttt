@@ -1,0 +1,604 @@
+import os
+import logging
+import re
+import time
+import json
+import base64
+from io import BytesIO
+from typing import List, Dict, Any, Optional, TypedDict
+from contextlib import contextmanager
+from dotenv import load_dotenv
+from flask import Flask, request, jsonify, make_response
+from werkzeug.middleware.proxy_fix import ProxyFix
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+from datetime import datetime, timedelta
+from threading import Lock
+from sqlalchemy import create_engine
+from langchain_ollama import OllamaLLM
+from langchain_community.utilities import SQLDatabase
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+from langgraph.graph import StateGraph, END
+from flask_cors import CORS
+import jwt
+import redis
+from functools import wraps
+import csv
+import numpy as np
+
+# Load environment variables
+load_dotenv()
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    handlers=[
+        logging.FileHandler("sales_bot.log"),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
+
+# Configuration
+CONFIG = {
+    "MAX_SQL_ATTEMPTS": 3,
+    "MAX_REQUESTS_PER_MINUTE": 10,
+    "DB_CONNECTION_TIMEOUT": 10,
+    "SESSION_SECRET_KEY": os.getenv("SESSION_SECRET_KEY", "supersecretkey"),
+    "PAGINATION_OPTIONS": [10, 20, 50, 100],
+    "DEFAULT_PAGE_SIZE": 20,
+    "MAX_QUERY_LENGTH": 500,
+    "SQL_QUERY_TIMEOUT": 30,  # seconds
+    "CACHE_TTL": 300,  # 5 minutes
+    "JWT_SECRET": os.getenv("JWT_SECRET", "jwtsecretkey"),
+    "ALLOWED_ORIGINS": os.getenv("ALLOWED_ORIGINS", "http://localhost:*,http://10.0.2.2:*").split(","),
+    "VISUALIZATION_TYPES": ["bar", "pie", "line"],
+    "MAX_VISUALIZATION_ROWS": 100,
+}
+
+# Database Schema Description
+SCHEMA_DESCRIPTION = """
+Database Schema Description (Indian Sales & Distribution System)
+Core Tables:
+- Customer (CustomerID: integer, CustomerCode: varchar(50), CustomerName: varchar(100), City: varchar(100), IsActive: boolean, IsDelete: boolean)
+- Product (ProductID: integer, ProductCode: varchar(50), ProductDescription: text, ProductName: varchar(100), IsActive: boolean)
+- Route (RouteID: integer, RouteCode: varchar(50), RouteName: varchar(100))
+- Branch (BranchID: integer, BranchCode: varchar(50), BranchName: varchar(100))
+"""
+
+# Initialize Flask app
+app = Flask(__name__)
+app.secret_key = CONFIG["SESSION_SECRET_KEY"]
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
+
+# Enable CORS
+CORS(app, resources={r"/*": {"origins": CONFIG["ALLOWED_ORIGINS"]}})
+
+# Initialize Redis
+try:
+    redis_client = redis.Redis(host=os.getenv("REDIS_HOST", "localhost"), port=6379, decode_responses=True)
+    redis_client.ping()
+    logger.info("Connected to Redis")
+except Exception as e:
+    redis_client = None
+    logger.warning(f"Redis connection failed: {e}, caching disabled")
+
+# Database Manager
+class DatabaseManager:
+    _engine = None
+
+    @staticmethod
+    def get_engine():
+        if DatabaseManager._engine is None:
+            db_host = os.getenv("DB_HOST")
+            db_port = os.getenv("DB_PORT", "5432")
+            db_name = os.getenv("DB_NAME")
+            db_user = os.getenv("DB_USER")
+            db_password = os.getenv("DB_PASSWORD")
+            if not all([db_host, db_name, db_user, db_password]):
+                raise ValueError("Missing database credentials")
+            connection_string = (
+                f"postgresql+psycopg2://{db_user}:{db_password}@{db_host}:{db_port}/{db_name}"
+                "?pool_size=5&max_overflow=10&pool_timeout=30"
+            )
+            DatabaseManager._engine = create_engine(connection_string)
+        return DatabaseManager._engine
+
+    @staticmethod
+    @contextmanager
+    def get_connection():
+        attempt = 0
+        while attempt < CONFIG["MAX_SQL_ATTEMPTS"]:
+            try:
+                engine = DatabaseManager.get_engine()
+                with engine.connect() as conn:
+                    logger.info(f"PostgreSQL connection established (attempt {attempt + 1})")
+                    yield conn
+                    return
+            except Exception as e:
+                logger.warning(f"Connection attempt {attempt + 1} failed: {e}")
+                attempt += 1
+                if attempt < CONFIG["MAX_SQL_ATTEMPTS"]:
+                    time.sleep(1 + attempt)
+            finally:
+                if 'conn' in locals() and not conn.closed:
+                    conn.close()
+                    logger.info("PostgreSQL connection closed")
+        raise ConnectionError("Failed to connect to PostgreSQL database after maximum attempts")
+
+# Rate Limiter
+class RateLimiter:
+    def __init__(self):
+        self.user_requests = {}
+        self.lock = Lock()
+
+    def check_rate_limit(self, ip_address: str) -> bool:
+        now = time.time()
+        with self.lock:
+            if ip_address not in self.user_requests:
+                self.user_requests[ip_address] = []
+            self.user_requests[ip_address] = [
+                t for t in self.user_requests[ip_address] if now - t < 60
+            ]
+            if len(self.user_requests[ip_address]) >= CONFIG["MAX_REQUESTS_PER_MINUTE"]:
+                logger.warning(f"Rate limit exceeded for IP {ip_address}")
+                return False
+            self.user_requests[ip_address].append(now)
+            return True
+
+# Input Validator
+class InputValidator:
+    @staticmethod
+    def validate_query(query: str) -> Dict[str, Any]:
+        if not query or not query.strip():
+            return {"valid": False, "error": "Query cannot be empty"}
+        if len(query) > CONFIG["MAX_QUERY_LENGTH"]:
+            return {"valid": False, "error": f"Query exceeds {CONFIG['MAX_QUERY_LENGTH']} characters"}
+        sql_injection_patterns = [
+            r";\s*(--|#|/\*|\*/)",
+            r"\b(ALTER|CREATE|DELETE|DROP|EXEC(UTE)?|INSERT|MERGE|UPDATE|UNION)\b",
+            r"\b(SLEEP|WAITFOR|DELAY|BENCHMARK)\b",
+            r"\b(XP_|SP_|PG_)\w+\b",
+            r"[\x00-\x1F\x7F-\x9F]"
+        ]
+        for pattern in sql_injection_patterns:
+            if re.search(pattern, query, re.IGNORECASE):
+                return {"valid": False, "error": "Invalid query detected"}
+        return {"valid": True}
+
+# Response Formatter
+class ResponseFormatter:
+    @staticmethod
+    def format_error(message: str, status_code: int = 400) -> Dict[str, Any]:
+        return {
+            "status": "error",
+            "message": message,
+            "code": status_code,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+    @staticmethod
+    def format_success(data: Any = None, message: str = None, visualization: Optional[Dict] = None) -> Dict[str, Any]:
+        return {
+            "status": "success",
+            "data": data,
+            "message": message,
+            "visualization": visualization,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+# Visualization Generator
+class VisualizationGenerator:
+    @staticmethod
+    def can_visualize(df: pd.DataFrame) -> bool:
+        if df.empty or len(df) > CONFIG["MAX_VISUALIZATION_ROWS"]:
+            return False
+        numeric_cols = df.select_dtypes(include=[np.number]).columns
+        categorical_cols = df.select_dtypes(include=["object", "category"]).columns
+        return len(numeric_cols) >= 1 and len(categorical_cols) >= 1
+
+    @staticmethod
+    def generate_visualization(df: pd.DataFrame, query: str) -> Optional[Dict]:
+        try:
+            numeric_cols = df.select_dtypes(include=[np.number]).columns
+            categorical_cols = df.select_dtypes(include=["object", "category"]).columns
+            if not numeric_cols or not categorical_cols:
+                return None
+
+            # Choose visualization type based on data
+            if "count" in query.lower() or len(df) <= 10:
+                viz_type = "bar" if len(df) > 5 else "pie"
+            else:
+                viz_type = "bar"
+
+            plt.figure(figsize=(10, 6))
+            if viz_type == "bar":
+                sns.barplot(x=categorical_cols[0], y=numeric_cols[0], data=df)
+                plt.xticks(rotation=45)
+                plt.xlabel(categorical_cols[0].replace("_", " ").title())
+                plt.ylabel(numeric_cols[0].replace("_", " ").title())
+                plt.title("Data Distribution")
+            elif viz_type == "pie":
+                plt.pie(df[numeric_cols[0]], labels=df[categorical_cols[0]], autopct="%1.1f%%")
+                plt.title("Data Distribution")
+
+            buffer = BytesIO()
+            plt.savefig(buffer, format="png", bbox_inches="tight")
+            buffer.seek(0)
+            img_str = base64.b64encode(buffer.getvalue()).decode("utf-8")
+            plt.close()
+
+            return {"type": viz_type, "image": f"data:image/png;base64,{img_str}"}
+        except Exception as e:
+            logger.error(f"Visualization generation failed: {e}")
+            return None
+
+# LangGraph State
+class GraphState(TypedDict):
+    question: str
+    sql_query: Optional[str]
+    results: Optional[List[Dict]]
+    response: Optional[str]
+    error: Optional[str]
+    visualization: Optional[Dict]
+
+# SalesBot
+class SalesBot:
+    def __init__(self):
+        self.db = SQLDatabase(
+            DatabaseManager.get_engine(),
+            engine_args={"connect_args": {"options": f"-c statement_timeout={CONFIG['SQL_QUERY_TIMEOUT'] * 1000}"}}
+        )
+        attempt = 0
+        while attempt < CONFIG["MAX_SQL_ATTEMPTS"]:
+            try:
+                self.llm = OllamaLLM(model="llama3", timeout=30)
+                self.llm.invoke("test")
+                logger.info("Ollama LLM initialized")
+                break
+            except Exception as e:
+                logger.warning(f"LLM initialization attempt {attempt + 1} failed: {e}")
+                attempt += 1
+                if attempt < CONFIG["MAX_SQL_ATTEMPTS"]:
+                    time.sleep(1 + attempt)
+                else:
+                    raise RuntimeError(f"Failed to initialize Ollama LLM: {e}")
+
+        self.sql_prompt = ChatPromptTemplate.from_template(
+            """
+            You are a SQL expert for an Indian sales distribution database using PostgreSQL. Generate a SQL query based on the user question.
+
+            Database Schema:
+            {schema}
+
+            Rules:
+            1. Only output the SQL query.
+            2. Use LIMIT for pagination.
+            3. Use exact table and column names from the schema.
+            4. For Customer queries, include: AND IsActive = true AND IsDelete = false.
+            5. For Product queries, include: AND IsActive = true.
+            6. Use ILIKE for case-insensitive string matching.
+            7. Ensure valid PostgreSQL syntax.
+
+            Examples:
+            - Question: Show active customers in Calicut
+              Query: SELECT * FROM Customer WHERE City ILIKE 'Calicut' AND IsActive = true AND IsDelete = false LIMIT 20;
+            - Question: Find number of active customers
+              Query: SELECT COUNT(*) AS ActiveCustomers FROM Customer WHERE IsActive = true AND IsDelete = false;
+            - Question: Count of customers by city
+              Query: SELECT City, COUNT(*) AS CustomerCount FROM Customer WHERE IsActive = true AND IsDelete = false GROUP BY City LIMIT 20;
+
+            Question: {question}
+            """
+        )
+
+        self.response_prompt = ChatPromptTemplate.from_template(
+            """
+            Based on the user question and SQL query results, generate a natural language response.
+
+            Question: {question}
+            SQL Query: {sql_query}
+            Results: {results}
+
+            If no results, return: "No matching records found."
+            For count queries, format as: "There are {count} {subject}."
+            For other queries, summarize the results concisely.
+            """
+        )
+
+        self.workflow = self._build_graph().compile()
+
+    def _build_graph(self):
+        graph = StateGraph(GraphState)
+
+        def generate_sql(state: GraphState) -> GraphState:
+            try:
+                chain = self.sql_prompt | self.llm | StrOutputParser()
+                sql_query = chain.invoke({
+                    "schema": SCHEMA_DESCRIPTION,
+                    "question": state["question"]
+                }).strip()
+                if not sql_query.lower().startswith("select"):
+                    return {"error": "Only SELECT queries are allowed"}
+                return {"sql_query": sql_query}
+            except Exception as e:
+                logger.error(f"SQL generation failed: {e}")
+                return {"error": f"Failed to generate SQL: {str(e)}"}
+
+        def execute_sql(state: GraphState) -> GraphState:
+            if state.get("error"):
+                return state
+            try:
+                if redis_client:
+                    cache_key = f"sql:{state['sql_query']}"
+                    cached = redis_client.get(cache_key)
+                    if cached:
+                        logger.info("Returning cached SQL results")
+                        return {"results": json.loads(cached)}
+                results = self.db.run(state["sql_query"], fetch="all")
+                results = [dict(zip([col[0] for col in self.db._cursor.description], row)) for row in results]
+                if redis_client:
+                    redis_client.setex(cache_key, CONFIG["CACHE_TTL"], json.dumps(results))
+                return {"results": results}
+            except Exception as e:
+                logger.error(f"SQL execution failed: {e}")
+                return {"error": f"SQL execution failed: {str(e)}"}
+
+        def generate_response(state: GraphState) -> GraphState:
+            if state.get("error"):
+                return {"response": state["error"]}
+            try:
+                chain = self.response_prompt | self.llm | StrOutputParser()
+                response = chain.invoke({
+                    "question": state["question"],
+                    "sql_query": state["sql_query"],
+                    "results": state["results"]
+                }).strip()
+                return {"response": response, "results": state["results"]}
+            except Exception as e:
+                logger.error(f"Response generation failed: {e}")
+                return {"response": f"Failed to generate response: {str(e)}"}
+
+        def generate_visualization(state: GraphState) -> GraphState:
+            if state.get("error") or not state.get("results"):
+                return state
+            try:
+                df = pd.DataFrame(state["results"])
+                if VisualizationGenerator.can_visualize(df):
+                    visualization = VisualizationGenerator.generate_visualization(df, state["question"])
+                    return {"visualization": visualization}
+                return state
+            except Exception as e:
+                logger.error(f"Visualization generation failed: {e}")
+                return state
+
+        graph.add_node("generate_sql", generate_sql)
+        graph.add_node("execute_sql", execute_sql)
+        graph.add_node("generate_response", generate_response)
+        graph.add_node("generate_visualization", generate_visualization)
+        graph.set_entry_point("generate_sql")
+        graph.add_edge("generate_sql", "execute_sql")
+        graph.add_edge("execute_sql", "generate_response")
+        graph.add_edge("generate_response", "generate_visualization")
+        graph.add_edge("generate_visualization", END)
+        return graph
+
+    def query(self, question: str) -> Dict[str, Any]:
+        try:
+            if redis_client:
+                cache_key = f"query:{hash(question)}"
+                cached = redis_client.get(cache_key)
+                if cached:
+                    logger.info("Returning cached query response")
+                    return json.loads(cached)
+            result = self.workflow.invoke({"question": question})
+            response = {
+                "response": result.get("response", "No response generated"),
+                "data": result.get("results", []),
+                "sql_query": result.get("sql_query", ""),
+                "visualization": result.get("visualization")
+            }
+            if redis_client:
+                redis_client.setex(cache_key, CONFIG["CACHE_TTL"], json.dumps(response))
+            return response
+        except Exception as e:
+            logger.error(f"Query processing failed: {e}")
+            return {"response": f"Error: {str(e)}", "data": [], "sql_query": "", "visualization": None}
+
+# Initialize components
+sales_bot = SalesBot()
+rate_limiter = RateLimiter()
+input_validator = InputValidator()
+
+# Authentication Decorator
+def require_auth(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        token = request.headers.get("Authorization")
+        if not token:
+            return jsonify(ResponseFormatter.format_error("Authorization token missing", 401)), 401
+        try:
+            if token.startswith("Bearer "):
+                token = token[7:]
+            jwt.decode(token, CONFIG["JWT_SECRET"], algorithms=["HS256"])
+        except jwt.InvalidTokenError:
+            return jsonify(ResponseFormatter.format_error("Invalid token", 401)), 401
+        return f(*args, **kwargs)
+    return decorated
+
+# Utility Functions
+def is_greeting(text: str) -> bool:
+    greetings = ["hi", "hello", "hey", "namaste", "good morning", "good evening"]
+    return any(re.search(rf"\b{greeting}\b", text, re.IGNORECASE) for greeting in greetings)
+
+def generate_csv(data: List[Dict]) -> BytesIO:
+    output = BytesIO()
+    if not data:
+        return output
+    try:
+        headers = list(data[0].keys())
+        writer = csv.DictWriter(output, fieldnames=headers, quoting=csv.QUOTE_MINIMAL)
+        writer.writeheader()
+        writer.writerows(data)
+        output.seek(0)
+        return output
+    except Exception as e:
+        logger.error(f"CSV generation error: {e}")
+        output.seek(0)
+        return output
+
+# API Endpoints
+@app.route("/health")
+def health_check():
+    try:
+        with DatabaseManager.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                if cursor.fetchone()[0] != 1:
+                    raise RuntimeError("Database health check failed")
+        sales_bot.llm.invoke("test")
+        return jsonify(ResponseFormatter.format_success(message="Service is healthy"))
+    except Exception as e:
+        logger.error(f"Health check failed: {e}")
+        return jsonify(ResponseFormatter.format_error(f"Service is unhealthy: {str(e)}", 503)), 503
+
+@app.route("/api/v1/query", methods=["POST"])
+@require_auth
+def handle_query():
+    if not request.is_json:
+        return jsonify(ResponseFormatter.format_error("Request must be JSON")), 400
+    data = request.get_json()
+    user_message = data.get("message", "").strip()
+    ip_address = request.remote_addr
+    page = int(data.get("page", 1))
+    page_size = int(data.get("page_size", CONFIG["DEFAULT_PAGE_SIZE"]))
+
+    validation = input_validator.validate_query(user_message)
+    if not validation["valid"]:
+        return jsonify(ResponseFormatter.format_error(validation["error"])), 400
+
+    if not rate_limiter.check_rate_limit(ip_address):
+        return jsonify(ResponseFormatter.format_error("Too many requests", 429)), 429
+
+    try:
+        start_time = time.time()
+        if is_greeting(user_message):
+            return jsonify(ResponseFormatter.format_success(
+                message="Hello! How can I assist with your sales data?"
+            ))
+
+        result = sales_bot.query(user_message)
+        results = result["data"]
+        visualization = result["visualization"]
+        if not results:
+            return jsonify(ResponseFormatter.format_success(
+                message=result["response"],
+                data={
+                    "records": [],
+                    "total_records": 0,
+                    "page": 1,
+                    "page_size": page_size,
+                    "total_pages": 0
+                },
+                visualization=visualization
+            ))
+
+        df = pd.DataFrame(results)
+        total_records = len(df)
+        total_pages = (total_records + page_size - 1) // page_size
+        page = min(max(1, page), total_pages)
+        start_idx = (page - 1) * page_size
+        end_idx = min(start_idx + page_size, total_records)
+        paginated_df = df.iloc[start_idx:end_idx]
+
+        for col in paginated_df.columns:
+            if pd.api.types.is_datetime64_any_dtype(paginated_df[col]):
+                paginated_df[col] = paginated_df[col].dt.strftime("%Y-%m-%d %H:%M:%S")
+
+        response_data = {
+            "records": json.loads(paginated_df.to_json(orient="records")),
+            "total_records": total_records,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "pagination_options": CONFIG["PAGINATION_OPTIONS"]
+        }
+        logger.info(f"Query processed in {time.time() - start_time:.2f}s")
+        return jsonify(ResponseFormatter.format_success(
+            message=result["response"],
+            data=response_data,
+            visualization=visualization
+        ))
+    except Exception as e:
+        logger.error(f"Query error: {e}", exc_info=True)
+        return jsonify(ResponseFormatter.format_error(f"Unexpected error: {str(e)}", 500)), 500
+
+@app.route("/api/v1/download", methods=["POST"])
+@require_auth
+def download_data():
+    if not request.is_json:
+        return jsonify(ResponseFormatter.format_error("Request must be JSON")), 400
+    data = request.get_json().get("data", [])
+    if not data:
+        return jsonify(ResponseFormatter.format_error("No data to download")), 400
+    try:
+        csv_output = generate_csv(data)
+        if csv_output.getvalue() == b"":
+            return jsonify(ResponseFormatter.format_error("Failed to generate CSV")), 500
+        response = make_response(csv_output.getvalue())
+        response.headers["Content-Type"] = "text/csv; charset=utf-8"
+        response.headers["Content-Disposition"] = "attachment; filename=sales_data.csv"
+        return response
+    except Exception as e:
+        logger.error(f"CSV download failed: {e}")
+        return jsonify(ResponseFormatter.format_error(f"Failed to generate CSV: {str(e)}", 500)), 500
+
+@app.route("/api/v1/auth", methods=["POST"])
+def authenticate():
+    if not request.is_json:
+        return jsonify(ResponseFormatter.format_error("Request must be JSON")), 400
+    data = request.get_json()
+    username = data.get("username")
+    password = data.get("password")
+    if username == os.getenv("ADMIN_USER") and password == os.getenv("ADMIN_PASSWORD"):
+        token = jwt.encode(
+            {"user": username, "exp": datetime.utcnow() + timedelta(hours=24)},
+            CONFIG["JWT_SECRET"],
+            algorithm="HS256"
+        )
+        return jsonify(ResponseFormatter.format_success(data={"token": token}))
+    return jsonify(ResponseFormatter.format_error("Invalid credentials", 401)), 401
+
+def verify_dependencies() -> bool:
+    try:
+        with DatabaseManager.get_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                if cursor.fetchone()[0] != 1:
+                    raise ConnectionError("Database test query failed")
+        sales_bot.llm.invoke("test")
+        logger.info("All dependencies verified successfully")
+        return True
+    except Exception as e:
+        logger.critical(f"Startup check failed: {e}")
+        return False
+
+def validate_config():
+    required_vars = ["DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD", "JWT_SECRET", "ADMIN_USER", "ADMIN_PASSWORD"]
+    missing = [var for var in required_vars if not os.getenv(var)]
+    if missing:
+        raise ValueError(f"Missing environment variables: {', '.join(missing)}")
+
+if __name__ == "__main__":
+    try:
+        logger.info("Starting Sales Analytics Backend")
+        validate_config()
+        if not verify_dependencies():
+            raise RuntimeError("Dependency verification failed")
+        port = int(os.getenv("PORT", 5000))
+        app.run(host="0.0.0.0", port=port, threaded=True)
+    except Exception as e:
+        logger.critical(f"Application failed: {e}")
