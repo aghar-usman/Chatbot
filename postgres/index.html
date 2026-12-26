@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Download and run the PostgreSQL files for the synthetic ERP sales operations case study." />
+    <title>PostgreSQL case study files</title>
+    <link rel="stylesheet" href="../styles.css" />
+    <style>
+      .file-page { max-width: 880px; margin: auto; padding: 4rem 1.25rem 5rem; }
+      .file-page h1 { font-size: clamp(2.7rem, 7vw, 5rem); }
+      .file-page h1 em { color: var(--green); font-family: Georgia, serif; font-weight: 400; }
+      .file-lead { max-width: 620px; color: var(--muted); }
+      .file-list { display: grid; gap: .8rem; margin: 2rem 0; }
+      .file-card { display: grid; grid-template-columns: 1fr auto; gap: .6rem; padding: 1.1rem 1.2rem; background: var(--surface); border-radius: 14px; text-decoration: none; box-shadow: 0 7px 25px rgba(29,43,33,.035); }
+      .file-card strong { color: var(--green-dark); }
+      .file-card span { grid-column: 1; color: var(--muted); font-size: .76rem; }
+      .file-card b { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--green); font-size: .75rem; }
+      .run-box { padding: 1.2rem; color: #e1eade; background: #14251d; border-radius: 14px; }
+      .run-box p { color: #b7c8b9; font-size: .75rem; }
+      .run-box pre { white-space: pre-wrap; overflow: auto; }
+      .back-link { display: inline-block; margin-bottom: 2rem; color: var(--green); font-size: .75rem; font-weight: 700; text-decoration: none; }
+      @media (max-width: 520px) { .file-page { padding-top: 3rem; } }
+    </style>
+  </head>
+  <body>
+    <header class="topbar"><a class="brand" href="../"><span class="brand-mark">AU</span><span>Aghar Usman <i>/ Data portfolio</i></span></a><a class="nav-link" href="../">Back to case study ↗</a></header>
+    <main class="file-page">
+      <a class="back-link" href="../">← Back to the portfolio site</a>
+      <p class="eyebrow">POSTGRESQL · LOCAL DEMO · SYNTHETIC RECORDS</p>
+      <h1>Open the <em>database.</em></h1>
+      <p class="file-lead">Load a small fictional sales dataset into PostgreSQL, then run the analysis queries. The public site displays the same results without connecting to a database or API.</p>
+      <div class="file-list">
+        <a class="file-card" href="schema.sql"><strong>01 · schema.sql</strong><span>Tables, relationships, validation constraints, and indexes.</span><b>Open SQL ↗</b></a>
+        <a class="file-card" href="sample_data.sql"><strong>02 · sample_data.sql</strong><span>Fictional branches, customers, products, orders, and order lines.</span><b>Open SQL ↗</b></a>
+        <a class="file-card" href="analysis.sql"><strong>03 · analysis.sql</strong><span>Six analysis questions with PostgreSQL queries and comments.</span><b>Open SQL ↗</b></a>
+        <a class="file-card" href="README.md"><strong>04 · Setup notes</strong><span>Run commands and metric definitions.</span><b>Open notes ↗</b></a>
+      </div>
+      <section class="run-box"><p>From the repository root, with PostgreSQL running:</p><pre><code>createdb erp_sales_demo
+psql -d erp_sales_demo -f postgres/schema.sql
+psql -d erp_sales_demo -f postgres/sample_data.sql
+psql -d erp_sales_demo -f postgres/analysis.sql</code></pre></section>
+    </main>
+    <footer><a class="brand" href="../"><span class="brand-mark">AU</span><span>Aghar Usman <i>/ Data portfolio</i></span></a><p>Fictional data · No API or company system</p><a href="../">View the analysis ↗</a></footer>
+  </body>
+</html>
+

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101b18" />
+    <meta name="description" content="A PostgreSQL sales operations analytics case study using a synthetic ERP dataset." />
+    <title>Sales operations, made legible — Aghar Usman</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to analysis</a>
+    <header class="topbar">
+      <a class="brand" href="#top" aria-label="Aghar Usman, home">
+        <span class="brand-mark">AU</span><span>Aghar Usman <i>/ Data portfolio</i></span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="#analysis">Analysis</a>
+        <a href="#sql-lab">SQL lab</a>
+        <a href="#project">Project notes</a>
+        <a class="nav-link" href="https://github.com/aghar-usman/Chatbot" target="_blank" rel="noreferrer">GitHub ↗</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="status-dot"></span> PostgreSQL case study · synthetic ERP data</p>
+          <h1>Make everyday<br /><em>sales data useful.</em></h1>
+          <p class="hero-text">A small, transparent sales operations analysis: define the metric, write the SQL, check the result, and explain what a team can do next.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="#analysis">Explore the findings <span aria-hidden="true">↓</span></a>
+            <a class="button button-secondary" href="postgres/">Open the PostgreSQL files <span aria-hidden="true">↗</span></a>
+          </div>
+          <p class="hero-note">Fictional INR values. No company database or external API is connected.</p>
+        </div>
+        <aside class="hero-card" aria-label="Project snapshot">
+          <div class="card-topline"><span>PROJECT SNAPSHOT</span><span>01 / 04</span></div>
+          <div class="snapshot-number">Q1 <small>2025</small></div>
+          <p>Three months of fictional order data. One question: where are sales and delivery performance moving?</p>
+          <div class="snapshot-meta"><span>PostgreSQL</span><span>12 orders</span><span>4 core tables</span></div>
+          <div class="mini-bars" aria-hidden="true"><i style="height:74%"></i><i style="height:66%"></i><i style="height:62%"></i><b>JAN</b><b>FEB</b><b>MAR</b></div>
+        </aside>
+      </section>
+
+      <section class="metric-grid" aria-label="Key metrics">
+        <article class="metric-card metric-featured"><p class="metric-label">Delivered order value</p><p class="metric-value" id="metric-sales">₹4,225</p><p class="metric-foot"><span class="metric-dot"></span> 9 delivered orders · Q1 2025</p></article>
+        <article class="metric-card"><p class="metric-label">Average delivered order</p><p class="metric-value" id="metric-aov">₹469</p><p class="metric-foot">Delivered value ÷ delivered orders</p></article>
+        <article class="metric-card"><p class="metric-label">On-time delivery</p><p class="metric-value" id="metric-ontime">66.7%</p><p class="metric-foot">6 of 9 delivered by promised date</p></article>
+        <article class="metric-card"><p class="metric-label">Repeat customers</p><p class="metric-value" id="metric-repeat">2 <small>/ 6</small></p><p class="metric-foot">2 customers placed 2+ delivered orders</p></article>
+      </section>
+
+      <section class="section-heading" id="analysis">
+        <div><p class="eyebrow">01 — THE READOUT</p><h2>What the sample says</h2></div>
+        <p class="section-intro">A compact set of results from the same synthetic orders loaded by the SQL files. Select a view to inspect its metric and query.</p>
+      </section>
+
+      <section class="analysis-layout">
+        <article class="panel chart-panel">
+          <div class="panel-heading"><div><p class="eyebrow">SALES TREND</p><h3>Delivered order value</h3></div><span class="pill">₹ INR · Q1</span></div>
+          <div class="chart-wrap"><div class="y-axis"><span>₹1.6k</span><span>₹1.2k</span><span>₹0.8k</span><span>₹0.4k</span><span>₹0</span></div><div class="chart" id="monthly-chart" role="img" aria-label="Delivered order value by month: January ₹1,530, February ₹1,380, March ₹1,315"></div></div>
+          <div class="chart-legend"><span><i class="legend-swatch"></i>Delivered order value</span><span class="chart-total">Total <strong>₹4,225</strong></span></div>
+        </article>
+
+        <article class="panel insight-panel">
+          <div class="panel-heading"><div><p class="eyebrow">TAKEAWAY</p><h3>Stable sales, uneven delivery</h3></div><span class="insight-index">A</span></div>
+          <p class="insight-copy">Delivered order value stays in a narrow band across the quarter. On-time delivery is 66.7%, so the clearest follow-up is to inspect late orders by branch and promised date.</p>
+          <div class="insight-divider"></div>
+          <p class="mini-label">Next question</p><p class="next-question">Are late deliveries concentrated in one branch, or spread across the network?</p>
+          <button class="text-button" data-view="branches">See branch breakdown <span aria-hidden="true">→</span></button>
+        </article>
+      </section>
+
+      <section class="detail-grid">
+        <article class="panel table-panel">
+          <div class="panel-heading"><div><p class="eyebrow">FULFILLMENT</p><h3>Branch delivery scorecard</h3></div><button class="text-button" data-view="branches">View SQL →</button></div>
+          <div class="table-scroll"><table><thead><tr><th>Branch</th><th>Delivered value</th><th>Orders</th><th>On time</th></tr></thead><tbody id="branch-rows"></tbody></table></div>
+          <p class="table-note">On time = delivered on or before the promised date. This is a small sample, not a performance benchmark.</p>
+        </article>
+        <article class="panel product-panel">
+          <div class="panel-heading"><div><p class="eyebrow">PRODUCT MIX</p><h3>What drives value?</h3></div><button class="text-button" data-view="products">View SQL →</button></div>
+          <div id="product-rows" class="product-list"></div>
+          <p class="table-note">Tea contributes the largest share of delivered order value in this sample.</p>
+        </article>
+      </section>
+
+      <section class="sql-section" id="sql-lab">
+        <div class="section-heading sql-heading"><div><p class="eyebrow">02 — SHOW YOUR WORK</p><h2>Questions → SQL → answers</h2></div><p class="section-intro">No hidden API call. These are the exact PostgreSQL queries and precomputed results from the included sample database.</p></div>
+        <div class="sql-workbench">
+          <div class="query-nav" role="tablist" aria-orientation="vertical" aria-label="Analysis queries" id="query-tabs"></div>
+          <div class="query-content" id="query-content" role="tabpanel" tabindex="0"></div>
+        </div>
+      </section>
+
+      <section class="project-section" id="project">
+        <div class="project-copy"><p class="eyebrow">03 — CONTEXT</p><h2>Built from a real<br /><em>internship problem.</em></h2><p>During my internship, my team built a working ERP chatbot prototype for internal employees. Staff could ask questions in plain language and receive database results as tables or CSV. We first used frontier AI models, then shifted the prototype to local models through Ollama. I handed the prototype over to the company, and the team is continuing development.</p><p>This portfolio site is a separate, offline PostgreSQL case study using fictional data. It demonstrates the SQL and analytical thinking behind the work without exposing company records or depending on the company’s system.</p></div>
+        <div class="project-facts"><div><span>Role context</span><strong>Internship team project</strong></div><div><span>Prototype path</span><strong>Natural language → SQL → results</strong></div><div><span>Portfolio demo</span><strong>PostgreSQL · synthetic data · no API</strong></div><div><span>Source files</span><strong><a href="postgres/">Open the SQL case study ↗</a></strong></div></div>
+      </section>
+
+      <section class="method-strip"><div><span class="method-no">01</span><p><strong>Define</strong><br />What does “sales” mean here?</p></div><div><span class="method-no">02</span><p><strong>Query</strong><br />Aggregate delivered order line values.</p></div><div><span class="method-no">03</span><p><strong>Check</strong><br />Compare totals and edge cases.</p></div><div><span class="method-no">04</span><p><strong>Explain</strong><br />Connect the result to a next question.</p></div></section>
+    </main>
+
+    <footer><a class="brand" href="#top"><span class="brand-mark">AU</span><span>Aghar Usman <i>/ Data portfolio</i></span></a><p>Fictional sample data · Built with PostgreSQL, HTML, CSS, and JavaScript · No backend or API</p><a href="https://github.com/aghar-usman/Chatbot" target="_blank" rel="noreferrer">View repository ↗</a></footer>
+  </body>
+</html>
+

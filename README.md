@@ -1,100 +1,54 @@
-# ERP Self-Service Sales Data Assistant
+# ERP Sales Data Access & Operations Analytics
 
-**A natural-language-to-SQL prototype built during an internship to help internal employees retrieve sales and customer information from an ERP database.**
+**An internship prototype story, paired with a PostgreSQL analytics case study that can be reviewed and run locally.**
 
-## Project context
+## Portfolio demo
 
-Employees often need to find operational information in the ERP database, but answering a question can require knowing SQL and the database schema. This prototype explored a simpler interface: an employee asks a question in plain language, the application generates a database query, and the answer is returned as a table that can be exported to CSV.
+The static site at the repository root presents a small sales operations analysis with fictional data. It has no backend, no API, and no connection to company systems. The site displays precomputed results; the underlying PostgreSQL queries and sample database are in [`postgres/`](postgres/).
 
-I built this as part of my internship team and handed the working prototype over to the company. The company is continuing work on the system. This repository represents the prototype and should not be read as evidence that the system was deployed to production or that it produced a measured business impact.
+The files are ready for a static host such as Vercel. `index.html` is the entry point, and `postgres/index.html` makes the PostgreSQL demo files browsable.
 
-## Why this project is relevant to data analytics
+## Internship project context
 
-The project sits between operational data and the employees who need answers from it. It demonstrates work with a sales and distribution data model, translating business questions into SQL, applying basic query checks, and presenting query results in a more accessible format.
+During my internship, I worked with my team on an employee-facing ERP chatbot prototype. The idea was to let employees ask questions in plain language and retrieve database information as a table or CSV. The team experimented with frontier AI models and later shifted the prototype to local models through Ollama. I handed the working prototype to the company, and the company team is continuing development.
 
-It is a data-access and analytics-tooling prototype. It does not, by itself, demonstrate a completed business analysis with validated findings or recommendations. For analyst interviews, pair this project story with a separate analysis that defines a business question, checks the data, calculates metrics, and explains an actionable finding.
+This repository's public demo is a separate portfolio case study using synthetic records. It demonstrates PostgreSQL and analytical reasoning without exposing the company's data or implying that this demo is the production chatbot.
 
-## Prototype workflow
+## Case study: sales operations, Q1 2025
 
-```text
-Employee question
-       ↓
-Input checks and user context
-       ↓
-LLM generates PostgreSQL SQL
-       ↓
-SQL is executed against the configured database
-       ↓
-Results are summarized and returned as records
-       ↓
-The web interface displays a table; results can be exported as CSV
+The synthetic dataset contains 12 orders, five products, eight customers, and three branches. Analysis focuses on delivered order value, monthly trends, branch delivery performance, product contribution, repeat customers, and order status mix.
+
+| Finding | Sample result |
+| --- | ---: |
+| Delivered order value | ₹4,225 |
+| Delivered orders | 9 |
+| Average delivered order value | ₹469.44 |
+| On-time delivery | 6 of 9 (66.7%) |
+| Repeat customers | 2 of 6 with delivered orders |
+
+The measure is `quantity × unit_price` for delivered order lines. It is an operational order-value measure, not accounting revenue. The sample is intentionally small; branch comparisons are descriptive and should not be treated as benchmarks.
+
+## Explore and run
+
+- [Open the live-ready analysis site](index.html)
+- [Open the PostgreSQL files page](postgres/)
+- [Read the SQL setup and definitions](postgres/README.md)
+- [Review the schema](postgres/schema.sql)
+- [Review the fictional sample data](postgres/sample_data.sql)
+- [Review the analysis queries](postgres/analysis.sql)
+
+To load and run the demo locally, with PostgreSQL installed:
+
+```bash
+createdb erp_sales_demo
+psql -d erp_sales_demo -f postgres/schema.sql
+psql -d erp_sales_demo -f postgres/sample_data.sql
+psql -d erp_sales_demo -f postgres/analysis.sql
 ```
 
-The main API implementation is in `CBT_3 POSTGRES/app1.py`. It uses a three-stage LangGraph workflow:
+## Interview summary
 
-1. Generate SQL from the question and a supplied schema description.
-2. Execute the generated query.
-3. Summarize the returned rows in natural language.
+> During my internship, I worked with my team on a prototype that helped internal employees ask plain-language questions about ERP data and receive query results as tables or CSV. We experimented with frontier AI models, then shifted to locally served Ollama models. I handed the prototype over to the company, which is continuing development. For my portfolio, I built a separate PostgreSQL case study with synthetic sales data to show how I define metrics, write analysis queries, and communicate results.
 
-## Features represented in the code
-
-- Natural-language questions about sales and customer data.
-- A schema-aware prompt with example PostgreSQL queries.
-- Basic input checks, including a query-length limit and pattern matching for some suspicious text.
-- JWT-based authentication endpoints and user ID passed into query generation.
-- A per-user request limit configured with Flask-Limiter.
-- Query history stored in the database.
-- Paginated API responses and CSV export support.
-- A simple browser chat interface in `CBT_3 POSTGRES/templates/index.html`.
-- A CSV-to-PostgreSQL import utility in `CBT_3 POSTGRES/app.py`.
-
-These are prototype features visible in the code, not a security or production-readiness certification.
-
-## Technology
-
-- Python and Flask
-- PostgreSQL and SQLAlchemy
-- LangChain and LangGraph
-- Llama 3 through Ollama
-
-During development, the team first experimented with frontier AI models and later shifted the prototype to locally served models through Ollama. The current code in this repository uses Llama 3 via Ollama; it does not contain the earlier hosted-model implementation.
-- pandas
-- HTML, JavaScript, and Tailwind CSS (loaded from a CDN)
-
-## Repository map
-
-- `CBT_3 POSTGRES/app1.py` — Flask API, authentication, input validation, query workflow, query history, and CSV response support.
-- `CBT_3 POSTGRES/app.py` — PostgreSQL customer-table creation and CSV import utilities.
-- `CBT_3 POSTGRES/sales_bot.py` — an earlier/smaller chatbot implementation.
-- `CBT_3 POSTGRES/templates/index.html` — browser chat interface.
-- `CBT_2 MSSQL` — a Git submodule entry for a separate MSSQL version; its source is not included in this repository tree.
-
-## Current limitations and follow-up work
-
-This is an internship prototype, so the repository needs cleanup and additional validation before it can serve as a reliable public demo or be connected to sensitive company data.
-
-- The repository does not include a dependency lockfile, a complete schema setup script, or a clean sample database, so a fresh install is not fully reproducible from the README alone.
-- The prompt in `app1.py` refers to `public.customer`, while the importer in `app.py` creates `public.customers`. Align the table names and verify the schema before running the full flow.
-- The browser template calls a port and API flow that do not line up with the Flask defaults and authenticated endpoint requirements in `app1.py`. The UI/API integration needs to be aligned and tested.
-- Regex checks on a user question and checking that generated SQL starts with `SELECT` are not sufficient safeguards for executing model-generated SQL. A production design should use a read-only database role, enforce time and row limits in the database, inspect generated SQL with stronger controls, and audit decisions.
-- The query workflow and logs can contain employee questions and returned business data. Use synthetic data in a public demo and avoid logging sensitive values.
-- A tracked `.env` file and a hard-coded fallback JWT secret are present in the repository. Remove secrets from version history, rotate any credentials that were real, and require secrets from a secure environment before sharing or deploying.
-- The code logs a database connection string and detailed query/workflow information. Redact credentials and sensitive query/result content from logs.
-- The README and repository should not claim production-grade security, verified impact, or production deployment without evidence.
-
-## Safe demo direction
-
-To present the idea publicly, use a purpose-built synthetic dataset with fake records. A useful analyst-focused demo could ask questions such as:
-
-- How many active customers are in each city?
-- Which branches have the most active customers?
-- What share of customer records are missing an email or PIN code?
-
-For each example, show the business question, the SQL generated, a quick validation of the result, and what an employee could learn from it. Do not publish company data, credentials, employee queries, or logs containing business information.
-
-## Suggested interview description
-
-> During my internship, I worked with my team on a prototype that let internal employees ask questions about ERP sales and customer data in plain language. The prototype translated questions into PostgreSQL queries, applied basic input checks, and returned results in a table with CSV export support. I handed the prototype over to the company, which is continuing development. My contribution gave me hands-on experience with SQL, data schemas, query validation, and making database information easier for employees to access.
-
-Adjust the contribution sentence to match the parts you personally implemented. Avoid claiming user adoption, accuracy, time saved, or production operation unless you have evidence for those claims.
+Keep the contribution description specific to the parts you personally implemented. The repository does not claim measured production impact or company-wide adoption.
 

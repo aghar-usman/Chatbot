@@ -1,0 +1,16 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Logs and generated Python files
+*.log
+__pycache__/
+*.py[cod]
+
+# Local environments and editor state
+.venv/
+venv/
+.vscode/
+.idea/
+
