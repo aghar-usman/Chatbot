@@ -56,6 +56,8 @@ These are prototype features visible in the code, not a security or production-r
 - PostgreSQL and SQLAlchemy
 - LangChain and LangGraph
 - Llama 3 through Ollama
+
+During development, the team first experimented with frontier AI models and later shifted the prototype to locally served models through Ollama. The current code in this repository uses Llama 3 via Ollama; it does not contain the earlier hosted-model implementation.
 - pandas
 - HTML, JavaScript, and Tailwind CSS (loaded from a CDN)
 
