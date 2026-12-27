@@ -9,22 +9,22 @@
     <style>
       .file-page { max-width: 880px; margin: auto; padding: 4rem 1.25rem 5rem; }
       .file-page h1 { font-size: clamp(2.7rem, 7vw, 5rem); }
-      .file-page h1 em { color: var(--green); font-family: Georgia, serif; font-weight: 400; }
+      .file-page h1 em { color: var(--accent); font-family: Georgia, serif; font-weight: 400; }
       .file-lead { max-width: 620px; color: var(--muted); }
       .file-list { display: grid; gap: .8rem; margin: 2rem 0; }
       .file-card { display: grid; grid-template-columns: 1fr auto; gap: .6rem; padding: 1.1rem 1.2rem; background: var(--surface); border-radius: 14px; text-decoration: none; box-shadow: 0 7px 25px rgba(29,43,33,.035); }
-      .file-card strong { color: var(--green-dark); }
+      .file-card strong { color: var(--accent-deep); }
       .file-card span { grid-column: 1; color: var(--muted); font-size: .76rem; }
-      .file-card b { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--green); font-size: .75rem; }
+      .file-card b { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--accent); font-size: .75rem; }
       .run-box { padding: 1.2rem; color: #e1eade; background: #14251d; border-radius: 14px; }
       .run-box p { color: #b7c8b9; font-size: .75rem; }
       .run-box pre { white-space: pre-wrap; overflow: auto; }
-      .back-link { display: inline-block; margin-bottom: 2rem; color: var(--green); font-size: .75rem; font-weight: 700; text-decoration: none; }
+      .back-link { display: inline-block; margin-bottom: 2rem; color: var(--accent); font-size: .75rem; font-weight: 700; text-decoration: none; }
       @media (max-width: 520px) { .file-page { padding-top: 3rem; } }
     </style>
   </head>
   <body>
-    <header class="topbar"><a class="brand" href="../"><span class="brand-mark">AU</span><span>Aghar Usman <i>/ Data portfolio</i></span></a><a class="nav-link" href="../">Back to case study ↗</a></header>
+    <header class="topbar"><a class="brand" href="../"><span class="brand-mark">AU</span><span>Aghar Usman <i>/ Sales analytics</i></span></a><a class="nav-link" href="https://aghar-portfolio.vercel.app/">Back to portfolio ↗</a></header>
     <main class="file-page">
       <a class="back-link" href="../">← Back to the portfolio site</a>
       <p class="eyebrow">POSTGRESQL · LOCAL DEMO · SYNTHETIC RECORDS</p>
@@ -41,7 +41,7 @@ psql -d erp_sales_demo -f postgres/schema.sql
 psql -d erp_sales_demo -f postgres/sample_data.sql
 psql -d erp_sales_demo -f postgres/analysis.sql</code></pre></section>
     </main>
-    <footer><a class="brand" href="../"><span class="brand-mark">AU</span><span>Aghar Usman <i>/ Data portfolio</i></span></a><p>Fictional data · No API or company system</p><a href="../">View the analysis ↗</a></footer>
+    <footer><a class="brand" href="../"><span class="brand-mark">AU</span><span>Aghar Usman <i>/ Sales analytics</i></span></a><p>Fictional data · No API or company system</p><a href="../">View the analysis ↗</a></footer>
   </body>
 </html>
 

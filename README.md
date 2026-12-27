@@ -2,9 +2,9 @@
 
 **An internship prototype story, paired with a PostgreSQL analytics case study that can be reviewed and run locally.**
 
-## Portfolio demo
+## Project site
 
-The static site at the repository root presents a small sales operations analysis with fictional data. It has no backend, no API, and no connection to company systems. The site displays precomputed results; the underlying PostgreSQL queries and sample database are in [`postgres/`](postgres/).
+The static site at the repository root presents a small sales operations case study with fictional data. It has no backend, no API, and no connection to company systems. The site displays precomputed results; the underlying PostgreSQL queries and sample database are in [`postgres/`](postgres/).
 
 The files are ready for a static host such as Vercel. `index.html` is the entry point, and `postgres/index.html` makes the PostgreSQL demo files browsable.
 
